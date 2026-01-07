@@ -1,30 +1,17 @@
+// src/screens/PassbookScreen.js
+
 "use client"
 
-import { useState, useMemo } from "react"
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, SafeAreaView, Alert, Modal, TextInput } from "react-native"
-import {
-  exportToPDF,
-  exportDateRangeToPDF,
-  exportMonthToPDF,
-} from "../utils/pdfExport"
+import { useMemo, useState } from "react"
+import { Alert, Modal, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native"
+import EditTransactionForm from "../components/EditTransactionForm"
+import { generatePassbookPDF } from "../utils/pdfPassbook"
 
 export default function PassbookScreen({ transactions, onDeleteTransaction, colors }) {
   const [filterType, setFilterType] = useState("all")
-  const [showExportModal, setShowExportModal] = useState(false)
-  const [exportType, setExportType] = useState("dateRange") // "dateRange" or "month"
-  
-  // Default dates: last 30 days
-  const getDefaultStartDate = () => {
-    const date = new Date()
-    date.setDate(date.getDate() - 30)
-    return date.toISOString().split("T")[0]
-  }
-  
-  const [startDate, setStartDate] = useState(getDefaultStartDate())
-  const [endDate, setEndDate] = useState(new Date().toISOString().split("T")[0])
-  const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth())
-  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear())
   const [isExporting, setIsExporting] = useState(false)
+  const [editingTransaction, setEditingTransaction] = useState(null)
+  const [showEditModal, setShowEditModal] = useState(false)
 
   const filteredTransactions = useMemo(() => {
     if (filterType === "all") return transactions
@@ -40,6 +27,20 @@ export default function PassbookScreen({ transactions, onDeleteTransaction, colo
         style: "destructive",
       },
     ])
+  }
+
+  const handleEditPress = (transaction) => {
+    setEditingTransaction(transaction)
+    setShowEditModal(true)
+  }
+
+  const handleEditSubmit = (updatedTransaction) => {
+    // Delete old and add new
+    onDeleteTransaction(updatedTransaction.id)
+    // The app will handle adding the updated transaction
+    Alert.alert("✅ Success", "Transaction updated successfully!")
+    setShowEditModal(false)
+    setEditingTransaction(null)
   }
 
   const groupedTransactions = useMemo(() => {
@@ -61,78 +62,32 @@ export default function PassbookScreen({ transactions, onDeleteTransaction, colo
     [groupedTransactions],
   )
 
-  const handleExport = async () => {
+  const handleGeneratePassbook = async () => {
     if (isExporting) return
 
     try {
       setIsExporting(true)
+      const result = await generatePassbookPDF(transactions)
 
-      if (exportType === "dateRange") {
-        if (!startDate || !endDate) {
-          Alert.alert("Error", "Please select both start date and end date")
-          setIsExporting(false)
-          return
-        }
-
-        if (new Date(startDate) > new Date(endDate)) {
-          Alert.alert("Error", "Start date cannot be after end date")
-          setIsExporting(false)
-          return
-        }
-
-        await exportDateRangeToPDF(transactions, startDate, endDate)
-        Alert.alert("Success", "PDF successfully exported!")
-        setShowExportModal(false)
-        setStartDate("")
-        setEndDate("")
+      if (result.success) {
+        Alert.alert(
+          "✅ Success",
+          "Passbook PDF generated and ready to share!",
+          [{ text: "OK" }]
+        )
       } else {
-        // Month-wise export
-        await exportMonthToPDF(transactions, selectedYear, selectedMonth)
-        Alert.alert("Success", "PDF successfully exported!")
-        setShowExportModal(false)
+        Alert.alert("❌ Error", result.message)
       }
     } catch (error) {
-      console.error("Export error:", error)
-      Alert.alert("Error", "PDF export error: " + error.message)
+      console.error("Error:", error)
+      Alert.alert("❌ Error", error.message || "Failed to generate PDF")
     } finally {
       setIsExporting(false)
     }
   }
-
-  const handleExportAll = async () => {
-    if (isExporting) return
-
-    try {
-      setIsExporting(true)
-      await exportToPDF(transactions, "Complete Expense Report")
-      Alert.alert("Success", "PDF successfully exported!")
-    } catch (error) {
-      console.error("Export error:", error)
-      Alert.alert("Error", "PDF export error: " + error.message)
-    } finally {
-      setIsExporting(false)
-    }
-  }
-
-  const monthNames = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-  ]
-
-  const years = Array.from({ length: 5 }, (_, i) => new Date().getFullYear() - i)
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={["bottom"]}>
       <View style={styles.header}>
         <View>
           <Text style={styles.headerTitle}>📖 Passbook</Text>
@@ -145,10 +100,13 @@ export default function PassbookScreen({ transactions, onDeleteTransaction, colo
           {filteredTransactions.length > 0 && (
             <TouchableOpacity
               style={styles.exportButton}
-              onPress={() => setShowExportModal(true)}
+              onPress={handleGeneratePassbook}
+              disabled={isExporting}
               activeOpacity={0.7}
             >
-              <Text style={styles.exportButtonText}>📄 Export</Text>
+              <Text style={styles.exportButtonText}>
+                {isExporting ? "..." : "📥 Generate"}
+              </Text>
             </TouchableOpacity>
           )}
         </View>
@@ -203,45 +161,53 @@ export default function PassbookScreen({ transactions, onDeleteTransaction, colo
 
               <View style={styles.transactionsGroup}>
                 {groupedTransactions[date].map((transaction, index) => (
-                  <TouchableOpacity
-                    key={transaction.id}
-                    style={[
-                      styles.transactionCard,
-                      index === groupedTransactions[date].length - 1 && styles.lastCard,
-                      { borderLeftColor: transaction.type === "income" ? colors.success : colors.expense },
-                    ]}
-                    onLongPress={() => handleDelete(transaction.id)}
-                    delayLongPress={300}
-                    activeOpacity={0.7}
-                  >
-                    <View style={styles.cardLeft}>
-                      <View
-                        style={[
-                          styles.categoryIcon,
-                          {
-                            backgroundColor:
-                              transaction.type === "income" ? "#ECFDF5" : "#F5F3FF",
-                          },
-                        ]}
-                      >
-                        <Text style={styles.icon}>{getCategoryIcon(transaction.category)}</Text>
-                      </View>
-
-                      <View style={styles.cardInfo}>
-                        <Text style={styles.transactionCategory} numberOfLines={1}>
-                          {transaction.category}
-                        </Text>
-                        <Text style={styles.transactionTime}>{transaction.dateTime.split(" ")[1]}</Text>
-                      </View>
-                    </View>
-
-                    <Text
-                      style={[styles.amount, { color: transaction.type === "income" ? colors.success : colors.expense }]}
+                  <View key={transaction.id}>
+                    <TouchableOpacity
+                      style={[
+                        styles.transactionCard,
+                        { borderLeftColor: transaction.type === "income" ? colors.success : colors.expense },
+                      ]}
+                      onPress={() => handleEditPress(transaction)}
+                      onLongPress={() => handleDelete(transaction.id)}
+                      delayLongPress={300}
+                      activeOpacity={0.7}
                     >
-                      {transaction.type === "income" ? "+" : "-"}₹
-                      {transaction.amount.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
-                    </Text>
-                  </TouchableOpacity>
+                      <View style={styles.cardLeft}>
+                        <View
+                          style={[
+                            styles.categoryIcon,
+                            {
+                              backgroundColor:
+                                transaction.type === "income" ? "#ECFDF5" : "#F5F3FF",
+                            },
+                          ]}
+                        >
+                          <Text style={styles.icon}>{getCategoryIcon(transaction.category)}</Text>
+                        </View>
+
+                        <View style={styles.cardInfo}>
+                          <Text style={styles.transactionCategory} numberOfLines={1}>
+                            {transaction.category}
+                          </Text>
+                          <Text style={styles.transactionTime}>{transaction.dateTime.split(" ")[1]}</Text>
+                        </View>
+                      </View>
+
+                      <Text
+                        style={[styles.amount, { color: transaction.type === "income" ? colors.success : colors.expense }]}
+                      >
+                        {transaction.type === "income" ? "+" : "-"}₹
+                        {transaction.amount.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                      </Text>
+                    </TouchableOpacity>
+
+                    {transaction.description && (
+                      <View style={styles.descriptionBox}>
+                        <Text style={styles.descriptionIcon}>📝</Text>
+                        <Text style={styles.descriptionText}>{transaction.description}</Text>
+                      </View>
+                    )}
+                  </View>
                 ))}
               </View>
             </View>
@@ -251,154 +217,18 @@ export default function PassbookScreen({ transactions, onDeleteTransaction, colo
         <View style={styles.bottomSpacing} />
       </ScrollView>
 
-      {/* Export Modal */}
-      <Modal visible={showExportModal} animationType="slide" transparent={true}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>📄 Export to PDF</Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setShowExportModal(false)
-                  setStartDate(getDefaultStartDate())
-                  setEndDate(new Date().toISOString().split("T")[0])
-                }}
-                style={styles.modalCloseButton}
-              >
-                <Text style={styles.modalCloseText}>✕</Text>
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
-              <View style={styles.exportTypeContainer}>
-                <TouchableOpacity
-                  style={[
-                    styles.exportTypeButton,
-                    exportType === "dateRange" && styles.exportTypeButtonActive,
-                  ]}
-                  onPress={() => setExportType("dateRange")}
-                >
-                  <Text
-                    style={[
-                      styles.exportTypeText,
-                      exportType === "dateRange" && styles.exportTypeTextActive,
-                    ]}
-                  >
-                    📅 Date Range
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.exportTypeButton, exportType === "month" && styles.exportTypeButtonActive]}
-                  onPress={() => setExportType("month")}
-                >
-                  <Text
-                    style={[styles.exportTypeText, exportType === "month" && styles.exportTypeTextActive]}
-                  >
-                    📆 Month Wise
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              {exportType === "dateRange" ? (
-                <View style={styles.dateRangeContainer}>
-                  <View style={styles.dateInputGroup}>
-                    <Text style={styles.dateLabel}>Start Date (YYYY-MM-DD)</Text>
-                    <TextInput
-                      style={styles.dateInput}
-                      value={startDate}
-                      onChangeText={setStartDate}
-                      placeholder="YYYY-MM-DD"
-                      placeholderTextColor="#9CA3AF"
-                      keyboardType="default"
-                    />
-                    <Text style={styles.dateHint}>Example: 2024-01-01</Text>
-                  </View>
-                  <View style={styles.dateInputGroup}>
-                    <Text style={styles.dateLabel}>End Date (YYYY-MM-DD)</Text>
-                    <TextInput
-                      style={styles.dateInput}
-                      value={endDate}
-                      onChangeText={setEndDate}
-                      placeholder="YYYY-MM-DD"
-                      placeholderTextColor="#9CA3AF"
-                      keyboardType="default"
-                    />
-                    <Text style={styles.dateHint}>Example: 2024-12-31</Text>
-                  </View>
-                </View>
-              ) : (
-                <View style={styles.monthContainer}>
-                  <View style={styles.monthInputGroup}>
-                    <Text style={styles.dateLabel}>Month</Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.monthScroll}>
-                      {monthNames.map((month, index) => (
-                        <TouchableOpacity
-                          key={index}
-                          style={[
-                            styles.monthButton,
-                            selectedMonth === index && styles.monthButtonActive,
-                          ]}
-                          onPress={() => setSelectedMonth(index)}
-                        >
-                          <Text
-                            style={[
-                              styles.monthButtonText,
-                              selectedMonth === index && styles.monthButtonTextActive,
-                            ]}
-                          >
-                            {month.substring(0, 3)}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
-                    </ScrollView>
-                  </View>
-                  <View style={styles.monthInputGroup}>
-                    <Text style={styles.dateLabel}>Year</Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.monthScroll}>
-                      {years.map((year) => (
-                        <TouchableOpacity
-                          key={year}
-                          style={[styles.monthButton, selectedYear === year && styles.monthButtonActive]}
-                          onPress={() => setSelectedYear(year)}
-                        >
-                          <Text
-                            style={[
-                              styles.monthButtonText,
-                              selectedYear === year && styles.monthButtonTextActive,
-                            ]}
-                          >
-                            {year}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
-                    </ScrollView>
-                  </View>
-                </View>
-              )}
-
-              <View style={styles.exportActions}>
-                <TouchableOpacity
-                  style={[styles.exportActionButton, styles.exportAllButton]}
-                  onPress={handleExportAll}
-                  disabled={isExporting}
-                >
-                  <Text style={styles.exportActionButtonText}>
-                    {isExporting ? "Exporting..." : "📄 Export All"}
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.exportActionButton, styles.exportFilteredButton]}
-                  onPress={handleExport}
-                  disabled={isExporting}
-                >
-                  <Text style={styles.exportActionButtonText}>
-                    {isExporting ? "Exporting..." : "📄 Export Filtered"}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </ScrollView>
-          </View>
-        </View>
+      {/* Edit Modal */}
+      <Modal visible={showEditModal} animationType="slide" transparent={false}>
+        {editingTransaction && (
+          <EditTransactionForm
+            transaction={editingTransaction}
+            onClose={() => {
+              setShowEditModal(false)
+              setEditingTransaction(null)
+            }}
+            onSubmit={handleEditSubmit}
+          />
+        )}
       </Modal>
     </SafeAreaView>
   )
@@ -560,7 +390,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingVertical: 12,
     paddingHorizontal: 12,
-    marginBottom: 6,
     backgroundColor: "#FFFFFF",
     borderRadius: 12,
     borderLeftWidth: 3,
@@ -569,9 +398,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.05,
     shadowRadius: 2,
     elevation: 2,
-  },
-  lastCard: {
-    marginBottom: 0,
   },
   cardLeft: {
     flexDirection: "row",
@@ -608,6 +434,26 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     letterSpacing: -0.3,
   },
+  descriptionBox: {
+    flexDirection: "row",
+    backgroundColor: "#FFFACD",
+    marginTop: 6,
+    marginHorizontal: 12,
+    padding: 10,
+    borderRadius: 8,
+    borderLeftWidth: 3,
+    borderLeftColor: "#FFC107",
+    alignItems: "flex-start",
+    gap: 8,
+  },
+  descriptionIcon: {
+    fontSize: 14,
+  },
+  descriptionText: {
+    fontSize: 11,
+    color: "#8B6914",
+    flex: 1,
+  },
   bottomSpacing: {
     height: 90,
   },
@@ -626,154 +472,5 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 11,
     fontWeight: "700",
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.5)",
-    justifyContent: "flex-end",
-  },
-  modalContent: {
-    backgroundColor: "#FFFFFF",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    maxHeight: "80%",
-    paddingBottom: 20,
-  },
-  modalHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    padding: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: "#E5E7EB",
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: "800",
-    color: "#1F2937",
-  },
-  modalCloseButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: "#F3F4F6",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  modalCloseText: {
-    fontSize: 18,
-    color: "#6B7280",
-    fontWeight: "300",
-  },
-  modalBody: {
-    padding: 16,
-  },
-  exportTypeContainer: {
-    flexDirection: "row",
-    gap: 10,
-    marginBottom: 20,
-  },
-  exportTypeButton: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
-    backgroundColor: "#F3F4F6",
-    alignItems: "center",
-    borderWidth: 2,
-    borderColor: "transparent",
-  },
-  exportTypeButtonActive: {
-    backgroundColor: "#6366F1",
-    borderColor: "#6366F1",
-  },
-  exportTypeText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#6B7280",
-  },
-  exportTypeTextActive: {
-    color: "#FFFFFF",
-  },
-  dateRangeContainer: {
-    gap: 16,
-    marginBottom: 20,
-  },
-  dateInputGroup: {
-    marginBottom: 12,
-  },
-  dateLabel: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#6B7280",
-    marginBottom: 8,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
-  dateInput: {
-    backgroundColor: "#F3F4F6",
-    borderRadius: 12,
-    padding: 14,
-    fontSize: 14,
-    color: "#1F2937",
-    borderWidth: 1.5,
-    borderColor: "#E5E7EB",
-    fontFamily: "monospace",
-  },
-  dateHint: {
-    fontSize: 10,
-    color: "#9CA3AF",
-    marginTop: 4,
-    fontStyle: "italic",
-  },
-  monthContainer: {
-    gap: 16,
-    marginBottom: 20,
-  },
-  monthInputGroup: {
-    marginBottom: 16,
-  },
-  monthScroll: {
-    marginTop: 8,
-  },
-  monthButton: {
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 10,
-    backgroundColor: "#F3F4F6",
-    marginRight: 8,
-    borderWidth: 2,
-    borderColor: "transparent",
-  },
-  monthButtonActive: {
-    backgroundColor: "#6366F1",
-    borderColor: "#6366F1",
-  },
-  monthButtonText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#6B7280",
-  },
-  monthButtonTextActive: {
-    color: "#FFFFFF",
-  },
-  exportActions: {
-    gap: 12,
-    marginTop: 10,
-  },
-  exportActionButton: {
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: "center",
-  },
-  exportAllButton: {
-    backgroundColor: "#10B981",
-  },
-  exportFilteredButton: {
-    backgroundColor: "#6366F1",
-  },
-  exportActionButtonText: {
-    color: "#FFFFFF",
-    fontSize: 15,
-    fontWeight: "800",
   },
 })
